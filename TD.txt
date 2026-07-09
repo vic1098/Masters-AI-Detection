@@ -1,0 +1,10 @@
+Comparison - cutting enge compared to mine
+	look at the edge detection model Brian mentioned
+
+See what YOLO has pre trained models i can use
+	adding in to the exsisting model
+		how does system perform on courtside footage - shortern my game
+		look at person detectiion and upgrade models
+		edge detection - research task
+
+create a history of commits of tasks in something like a jupyter notebook to show work over the summer
