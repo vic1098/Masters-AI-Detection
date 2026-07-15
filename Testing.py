@@ -1,16 +1,56 @@
 from ultralytics import YOLO, SAM #, solutions
-#import cv2
+import cv2
 
 # Load a pretrained YOLO26n model
 #model = YOLO("Model170626.pt")
 #model = SAM("sam_h.pt") # Load a custom model
 model = YOLO("best.pt")
 
-source = "USAvCHINAClip1.mp4"
-source2 = "Demo Video.mp4"
+source1 = "USAvCHINAClip1.mp4"
+source2 = "USAvCHINAClip2.mp4"
+source3 = "USAvCHINAClip3.mp4"
+source4 = "Demo Video.mp4"
 
-results = model.track(source=source, show=True) #, stream=True
+# note this was "track"
+#results = model.predict(source=source1, stream=True, show=True) save=True
 
+
+
+
+#"""
+cap = cv2.VideoCapture(source3)
+
+# Get video properties
+fps = int(cap.get(cv2.CAP_PROP_FPS))
+width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+
+# Define MP4 codec
+fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+out = cv2.VideoWriter('output.mp4', fourcc, fps, (width, height))
+
+while cap.isOpened():
+    success, frame = cap.read()
+    if not success:
+        break
+    
+    # Run inference
+    results = model(frame)
+    
+    # Plot results on frame
+    annotated_frame = results[0].plot()
+    
+    # Write to MP4
+    out.write(annotated_frame)
+    
+    # Optional: Show window
+    # cv2.imshow("YOLO", annotated_frame)
+    # if cv2.waitKey(1) & 0xFF == ord('q'): break
+
+cap.release()
+out.release()
+cv2.destroyAllWindows()
+#"""
 
 """
 # Load the video
