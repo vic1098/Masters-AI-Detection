@@ -4,21 +4,23 @@ import cv2
 # Load a pretrained YOLO26n model
 #model = YOLO("Model170626.pt")
 #model = SAM("sam_h.pt") # Load a custom model
-model = YOLO("best.pt")
+#model = YOLO("best.pt")
+# DOESTN WORK - model = YOLO("yolo8n-seg.pt") # Load a pretrained YOLOv8n model
+model = YOLO("yolo26n-seg.pt")  # load a pretrained model (recommended for training)
 
 source1 = "USAvCHINAClip1.mp4"
 source2 = "USAvCHINAClip2.mp4"
 source3 = "USAvCHINAClip3.mp4"
 source4 = "Demo Video.mp4"
 
-# note this was "track"
-#results = model.predict(source=source1, stream=True, show=True) save=True
+# note this was "track" / "predict"
+#results = model.track(source=source1, stream=True, show=True) #save=True
 
 
 
 
-#"""
-cap = cv2.VideoCapture(source3)
+"""
+cap = cv2.VideoCapture(source1)
 
 # Get video properties
 fps = int(cap.get(cv2.CAP_PROP_FPS))
@@ -50,11 +52,11 @@ while cap.isOpened():
 cap.release()
 out.release()
 cv2.destroyAllWindows()
-#"""
-
 """
+
+# """
 # Load the video
-source = cv2.VideoCapture('Demo Video.mp4')
+source = cv2.VideoCapture(source1) #'Demo Video.mp4'
 
 # Check if video opened successfully
 if not source.isOpened():
@@ -71,7 +73,7 @@ while source.isOpened():
 # Release resources
 source.release()
 cv2.destroyAllWindows()
-"""
+# """
 
 
 """
