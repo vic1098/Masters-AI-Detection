@@ -1,4 +1,4 @@
-from ultralytics import YOLO, SAM #, solutions
+from ultralytics import YOLO #, solutions, SAM
 import cv2
 
 # Load a pretrained YOLO26n model
@@ -6,7 +6,9 @@ import cv2
 #model = SAM("sam_h.pt") # Load a custom model
 #model = YOLO("best.pt")
 # DOESTN WORK - model = YOLO("yolo8n-seg.pt") # Load a pretrained YOLOv8n model
-model = YOLO("yolo26n-seg.pt")  # load a pretrained model (recommended for training)
+#model = YOLO("yolo26n-seg.pt")  # load a pretrained model (recommended for training)
+model = YOLO("yolo11n.pt")
+
 
 source1 = "USAvCHINAClip1.mp4"
 source2 = "USAvCHINAClip2.mp4"
@@ -14,12 +16,11 @@ source3 = "USAvCHINAClip3.mp4"
 source4 = "Demo Video.mp4"
 
 # note this was "track" / "predict"
-#results = model.track(source=source1, stream=True, show=True) #save=True
+#results = model.track(source=source1, stream=True, show=True) #, save=True
 
 
 
-
-"""
+#"""
 cap = cv2.VideoCapture(source1)
 
 # Get video properties
@@ -52,9 +53,9 @@ while cap.isOpened():
 cap.release()
 out.release()
 cv2.destroyAllWindows()
-"""
+#"""
 
-# """
+"""
 # Load the video
 source = cv2.VideoCapture(source1) #'Demo Video.mp4'
 
@@ -73,7 +74,7 @@ while source.isOpened():
 # Release resources
 source.release()
 cv2.destroyAllWindows()
-# """
+"""
 
 
 """

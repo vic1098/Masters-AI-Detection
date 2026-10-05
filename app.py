@@ -1,3 +1,9 @@
+"""
+To run this script
+    streamlit run app.py
+"""
+
+
 import io
 import cv2
 import math
@@ -30,7 +36,7 @@ class App:
         # Used for green and red colors after make/miss
         self.overlay_color = (0, 0, 0)
 
-        self.model = YOLO('best.pt')
+        self.model = YOLO('hoopAndBallAI.pt')
         self.DEVICE = get_device()
         self.class_names = ['Basketball', 'Basketball Hoop']
 
