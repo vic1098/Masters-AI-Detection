@@ -45,16 +45,16 @@ Problems
 """
 
 # Models - n=small, m=medium, x=large
-model1 = YOLO("yolo26x-seg.pt") # looks for person and ball
+model1 = YOLO("yolo26m-seg.pt") # looks for person and ball
 model2 = YOLO("courtlinesAI.pt") # looks for court lines
 model3 = YOLO("hoopAndBallAI.pt") # looks forr hoop and ball
 
 
 # Videos
 #video_path = "videos/USAvCHINAClip2.mp4"
-#video_path = "videos/Demo Video.mp4"
+video_path = "videos/Demo Video.mp4"
 #video_path = "videos/newClip1.mp4"
-video_path = "videos/newClip2.mp4"
+#video_path = "videos/newClip2.mp4"
 cap = cv2.VideoCapture(video_path)
 
 
@@ -66,10 +66,10 @@ while cap.isOpened():
     if success:
 
         # Run inference on model
-        result = model2(
+        result = model1(
             frame,
             #conf=0.5,
-            #classes=[0, 32] # Filter for person and sports ball classes
+            classes=[0, 32] # Filter for person and sports ball classes
         )
         
         # Plot results on frame

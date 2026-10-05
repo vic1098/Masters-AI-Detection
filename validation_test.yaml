@@ -1,8 +1,0 @@
-path: C:/Users/victo/Documents/College Documents/Year 4/FinalProject/HoopsDataset/ # dataset root dir
-train: ../train/images # train images
-val: ../valid/images # validation images
-#predict:  best.pt
-
-names:
-  0: Basketball
-  1: Basketball Hoop
