@@ -36,7 +36,7 @@ class App:
         # Used for green and red colors after make/miss
         self.overlay_color = (0, 0, 0)
 
-        self.model = YOLO('hoopAndBallAI.pt')
+        self.model = YOLO('models/hoopAndBallAI.pt')
         self.DEVICE = get_device()
         self.class_names = ['Basketball', 'Basketball Hoop']
 

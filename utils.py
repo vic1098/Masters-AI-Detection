@@ -20,7 +20,8 @@ def get_device():
         device = 'cuda'
     else:
         device = 'cpu'
-    
+
+    print(f"Using {'GPU 0' if device == 'cuda' else 'CPU'}")
     return device
 
 
