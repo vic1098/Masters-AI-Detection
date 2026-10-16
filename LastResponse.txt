@@ -1,0 +1,29 @@
+MIGHT NEED TO ADDRESS THIS
+
+MY TEXT
+in the video feed shown on the streamlit app it seems like the points move after they have been scaled and i think that 
+is messing with the classification of shots along with the make/miss detection, for example in one of the videos i use there 
+is a two point shot made that is clearly inside the three point line but it is detected as a shot but remains unclassified for some 
+reason, is there a problem with this or what is happening?
+
+
+RESPONSE
+I’ll trace the coordinate conversion end to end and inspect how a shot is assigned 2PT/3PT, since the scoring and shot-type classification are separate code paths.
+
+
+The canvas scaling itself looks consistent: marker positions are scaled to fit the calibration canvas, then converted back to the preview frame’s coordinates 
+before the court transform is calculated. Processing frames are resized to that same preview size, so this code doesn’t indicate that scaling alone is moving the markers.
+
+
+I did find two likely causes of what you’re seeing:
+
+
+The projected court lines can shift if the calibration points don’t fit the court model closely. The homography uses all nine marker correspondences with RANSAC and a 5-pixel threshold on 
+the court map. If some points are a little off—or don’t correspond to the expected locations—the fit can reject them and calculate the transform from a subset. The displayed lines can then appear out of place.
+
+A detected shot can be made but still count as unclassified. Make/miss detection and 2PT/3PT classification are separate. Classification depends on the release detector finding a valid 
+release point; it requires a minimum arc height and upward movement over several frames. If it doesn’t return a release point, the shot remains unclassified, even if the shot is detected as
+made. So the example you described doesn’t necessarily mean the app mistook a two-pointer for a three-pointer—it may have failed to classify the release at all.
+
+The next fix should address those separately: make the nine-point homography fit more tolerant and reliable, then inspect whether classifying from the detected release point is sufficiently robust 
+for your footage. I haven’t changed the code in this turn.

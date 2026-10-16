@@ -116,6 +116,14 @@ streamlit run app.py
 ```
 <br>
 
+#### To run the combined shot and score tracker:
+```shell
+streamlit run MastersApp.py
+```
+Upload a video or select a webcam, then drag the six green markers onto the listed
+court landmarks before starting tracking.
+<br>
+
 ### To Create a requirements.txt
 ```shell
 pip freeze > requiements.txt

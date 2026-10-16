@@ -47,13 +47,13 @@ Problems
 
 
 # Models - n=small, m=medium, x=large
-model1 = YOLO("models/yolo26x-seg.pt") # looks for person and ball
+model1 = YOLO("models/yolo26x-seg.pt") # looks for person and ball ##
 model2 = YOLO("models/segCourtlinesAI.pt") # looks for court lines
 model3 = YOLO("models/hoopAndBallAI.pt") # looks forr hoop and ball
 
 
 # Videos
-video_path = "videos/clarinVideo.mp4"
+video_path = "videos/clarinVideo14.mp4"
 #video_path = "videos/Demo Video.mp4"
 cap = cv2.VideoCapture(video_path)
 
@@ -65,7 +65,7 @@ print(f"Using {'GPU 0' if device == 0 else 'CPU'}")
 # Choice for one or all outputs
 amountOfAiChoice = input("\nChoose AI output type:\n1. Just one AI output\n2. Combined AI output\nEnter 1 or 2: ")
 if amountOfAiChoice == '1':
-    aiChoice = input("\nWhich AI do you want to use?\n1. Model 1 (Person and Ball)\n2. Model 2 (Court Lines)\n3. Model 3 (Hoop and Ball)\nEnter 1, 2, or 3: ")
+    aiChoice = input("\nWhich AI do you want to use?\n1. Model 1 (Person and Ball(yolo26x-seg))\n2. Model 2 (Court Lines(myAI))\n3. Model 3 (Hoop and Ball(myOldAI))\nEnter 1, 2, or 3: ")
     if aiChoice == '1':
         aiChoice = model1
     elif aiChoice == '2':
