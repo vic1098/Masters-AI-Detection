@@ -8,16 +8,24 @@ from __future__ import annotations
 
 # TODO:
 # DONE - Remove the send-to-Streamlit, undo, redo and delete controls and add a reset-markers button
-
-# - Ask whether the user is viewing the left or right side of the court, then adjust calibration and marker names
-# -currently i believe the markers and the calculation behind that assumes the court being detected is on the left side of the screen
-
 # LEAVE FOR NOW - Consider showing the processing video in the calibration video placeholder
 # DONE - Have the video being shown repeat rather than stopping
 # DONE - Add two point and three point shot counters (make and miss)
 # DONE - make it clearer wheather it is a two point or three point shot
 # DONE - need to update so my AI detects the shot make/miss and the new AI tracks the ball over time to see 2pt/3pt
-# - Might need to address the local folder, see why its there and can it be removed
+# DONE - Might need to address the local folder, see why its there and can it be removed
+# DONE - need to trim StillClarinVideo2 - delete up till we start shooting
+# DONE - might need to revert to no facial bluring as that takes a lot of processing power
+# LEAVE FOR NOW - Need to improve on ball tracking
+# DONE - Might predefine basket area to stop extra detections with many hoops in frame
+
+
+# - Need to find a way other than AI facial blur to stop the AI seeing a bald head as a ball
+# - Create a shot tracker on a 2D court beside the video to show where the shots are being taken from
+#       - X for makes, O for miss
+#       - Maybe save this as an image
+# - Go through the code and see if i think anything is not needed, line 640
+
 
 import copy
 import os
@@ -36,9 +44,6 @@ from streamlit.elements.lib.image_utils import image_to_url
 from streamlit_drawable_canvas import st_canvas
 from ultralytics import YOLO
 
-from utils import detect_down, detect_up, in_hoop_region, score as is_make
-
-
 # streamlit-drawable-canvas 0.9.x uses this helper from its former module location.
 if not hasattr(streamlit_image, "image_to_url"):
     setattr(streamlit_image, "image_to_url", image_to_url)
@@ -55,9 +60,6 @@ THREE_POINT_ARC_JOIN_X_FEET = float(
     np.sqrt(THREE_POINT_RADIUS_FEET**2 - THREE_POINT_CORNER_Y_FEET**2)
 )
 THREE_POINT_ARC_JOIN_Y_FEET = THREE_POINT_CORNER_Y_FEET
-BASELINE_X_FEET = -BASKET_FROM_BASELINE_PX / FEET_TO_PX
-
-
 def _court_point(x_feet: float, y_feet: float) -> tuple[int, int]:
     return (
         int(BASKET_FROM_BASELINE_PX + x_feet * FEET_TO_PX),
@@ -66,19 +68,96 @@ def _court_point(x_feet: float, y_feet: float) -> tuple[int, int]:
 
 
 BASKET_PX = _court_point(0, 0)
-COURT_PTS = np.float32(
-    [
-        _court_point(-BASKET_FROM_BASELINE_PX / FEET_TO_PX, -8),
-        _court_point(-BASKET_FROM_BASELINE_PX / FEET_TO_PX, 8),
-        _court_point(19, -8),
-        _court_point(19, 8),
-        _court_point(THREE_POINT_ARC_JOIN_X_FEET, -THREE_POINT_ARC_JOIN_Y_FEET),
-        _court_point(THREE_POINT_ARC_JOIN_X_FEET, THREE_POINT_ARC_JOIN_Y_FEET),
-        _court_point(BASELINE_X_FEET, -THREE_POINT_CORNER_Y_FEET),
-        _court_point(BASELINE_X_FEET, THREE_POINT_CORNER_Y_FEET),
-        _court_point(THREE_POINT_RADIUS_FEET, 0),
-    ]
-)
+
+
+def score(ball_pos, hoop_pos):
+    x = []
+    y = []
+    rim_height = hoop_pos[-1][0][1] - 0.5 * hoop_pos[-1][3]
+
+    for i in reversed(range(len(ball_pos))):
+        if ball_pos[i][0][1] < rim_height:
+            x.append(ball_pos[i][0][0])
+            y.append(ball_pos[i][0][1])
+            if i + 1 < len(ball_pos):
+                x.append(ball_pos[i + 1][0][0])
+                y.append(ball_pos[i + 1][0][1])
+            break
+
+    if len(x) > 1:
+        m, b = np.polyfit(x, y, 1)
+        predicted_x = (
+            (hoop_pos[-1][0][1] - 0.5 * hoop_pos[-1][3]) - b
+        ) / m
+        rim_x1 = hoop_pos[-1][0][0] - 0.4 * hoop_pos[-1][2]
+        rim_x2 = hoop_pos[-1][0][0] + 0.4 * hoop_pos[-1][2]
+
+        if rim_x1 < predicted_x < rim_x2:
+            return True
+        hoop_rebound_zone = 10
+        if rim_x1 - hoop_rebound_zone < predicted_x < rim_x2 + hoop_rebound_zone:
+            return True
+
+    return False
+
+
+def detect_down(ball_pos, hoop_pos):
+    y = hoop_pos[-1][0][1] + 0.5 * hoop_pos[-1][3]
+    return ball_pos[-1][0][1] > y
+
+
+def detect_up(ball_pos, hoop_pos):
+    x1 = hoop_pos[-1][0][0] - 4 * hoop_pos[-1][2]
+    x2 = hoop_pos[-1][0][0] + 4 * hoop_pos[-1][2]
+    y1 = hoop_pos[-1][0][1] - 2 * hoop_pos[-1][3]
+    y2 = hoop_pos[-1][0][1]
+
+    return (
+        x1 < ball_pos[-1][0][0] < x2
+        and y1 < ball_pos[-1][0][1] < y2 - 0.5 * hoop_pos[-1][3]
+    )
+
+
+def in_hoop_region(center, hoop_pos):
+    if not hoop_pos:
+        return False
+    x = center[0]
+    y = center[1]
+
+    x1 = hoop_pos[-1][0][0] - hoop_pos[-1][2]
+    x2 = hoop_pos[-1][0][0] + hoop_pos[-1][2]
+    y1 = hoop_pos[-1][0][1] - hoop_pos[-1][3]
+    y2 = hoop_pos[-1][0][1] + 0.5 * hoop_pos[-1][3]
+
+    return x1 < x < x2 and y1 < y < y2
+
+
+def _basket_inward_direction(basket_side: str) -> int:
+    if basket_side == "Left":
+        return 1
+    if basket_side == "Right":
+        return -1
+    raise ValueError(f"Unsupported basket side: {basket_side}")
+
+
+def _three_point_landmarks(basket_side: str) -> np.ndarray:
+    inward_direction = _basket_inward_direction(basket_side)
+    baseline_x = -inward_direction * BASKET_FROM_BASELINE_PX / FEET_TO_PX
+    return np.float32(
+        [
+            _court_point(
+                inward_direction * THREE_POINT_ARC_JOIN_X_FEET,
+                -THREE_POINT_ARC_JOIN_Y_FEET,
+            ),
+            _court_point(
+                inward_direction * THREE_POINT_ARC_JOIN_X_FEET,
+                THREE_POINT_ARC_JOIN_Y_FEET,
+            ),
+            _court_point(baseline_x, -THREE_POINT_CORNER_Y_FEET),
+            _court_point(baseline_x, THREE_POINT_CORNER_Y_FEET),
+            _court_point(inward_direction * THREE_POINT_RADIUS_FEET, 0),
+        ]
+    )
 
 
 def box_center(box: list[float]) -> tuple[int, int]:
@@ -90,53 +169,75 @@ def box_to_ints(box: list[float]) -> list[int]:
     return [int(value) for value in box]
 
 
+def _select_hoop_detection(
+    candidates: list[tuple[list[int], float]],
+    target_center: tuple[int, int],
+) -> tuple[list[int], float] | None:
+    if not candidates:
+        return None
+    return min(
+        candidates,
+        key=lambda candidate: (
+            np.linalg.norm(
+                np.asarray(box_center(candidate[0])) - np.asarray(target_center)
+            ),
+            -candidate[1],
+        ),
+    )
+
+
+def _select_ball_detection(
+    candidates: list[tuple[tuple[int, int], float]],
+    predicted_center: tuple[int, int] | None,
+    max_distance: float,
+) -> tuple[tuple[int, int] | None, float]:
+    if not candidates:
+        return None, 0.0
+    if predicted_center is None:
+        return max(candidates, key=lambda candidate: candidate[1])
+
+    nearby_candidates = [
+        candidate
+        for candidate in candidates
+        if np.linalg.norm(np.asarray(candidate[0]) - predicted_center) < max_distance
+    ]
+    if not nearby_candidates:
+        return None, 0.0
+    return min(
+        nearby_candidates,
+        key=lambda candidate: (
+            np.linalg.norm(np.asarray(candidate[0]) - predicted_center),
+            -candidate[1],
+        ),
+    )
+
+
 class HomographyManager:
     def __init__(self) -> None:
         self.H: np.ndarray | None = None
         self.landmarks: np.ndarray | None = None
-        self.prev_gray: np.ndarray | None = None
+        self.court_points: np.ndarray | None = None
+        self.inward_direction = 1
         self.enabled = False
 
-    def setup(self, camera_points: np.ndarray, first_frame: np.ndarray) -> None:
+    def setup(
+        self,
+        camera_points: np.ndarray,
+        basket_side: str,
+    ) -> None:
         self.landmarks = camera_points.copy().reshape(-1, 1, 2)
-        self.prev_gray = cv2.cvtColor(first_frame, cv2.COLOR_BGR2GRAY)
+        self.court_points = _three_point_landmarks(basket_side)
+        self.inward_direction = _basket_inward_direction(basket_side)
         self._recompute_H()
         self.enabled = self.H is not None
 
-    def update(self, frame: np.ndarray) -> None:
-        if not self.enabled or self.landmarks is None or self.prev_gray is None:
-            return
-
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        new_points, status, _ = cv2.calcOpticalFlowPyrLK(
-            self.prev_gray,
-            gray,
-            self.landmarks,
-            None,
-            winSize=(21, 21),
-            maxLevel=3,
-            criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01),
-        )
-        if new_points is not None and status is not None:
-            good = status.flatten() == 1
-            if good.sum() >= 4:
-                movement = np.linalg.norm(
-                    new_points[good] - self.landmarks[good],
-                    axis=2,
-                ).mean()
-                if movement < 30:
-                    self.landmarks[good] = new_points[good]
-                    self._recompute_H()
-
-        self.prev_gray = gray
-
     def _recompute_H(self) -> None:
-        if self.landmarks is None:
+        if self.landmarks is None or self.court_points is None:
             return
         camera_points = self.landmarks.reshape(-1, 2)
         homography, _ = cv2.findHomography(
             camera_points,
-            COURT_PTS,
+            self.court_points,
             cv2.RANSAC,
             5.0,
         )
@@ -161,11 +262,9 @@ class ShotReleaseDetector:
         self.going_up = False
         self.has_peaked = False
         self.release_point: tuple[int, int] | None = None
-        self.start_x: int | None = None
         self.start_y: int | None = None
         self.peak_y: int | None = None
         self.up_frames = 0
-        self.total_dx = 0
         self.min_arc_height = 80
         self.min_up_frames = 8
         self.cooldown = 0
@@ -214,7 +313,6 @@ class ShotReleaseDetector:
         if delta_y >= 2:
             if not self.going_up:
                 self.going_up = True
-                self.start_x = self.prev_x
                 self.start_y = self.prev_y
                 self.release_point = (int(self.prev_x), int(self.prev_y))
                 self.peak_y = ball_y
@@ -255,11 +353,9 @@ class ShotReleaseDetector:
         self.going_up = False
         self.has_peaked = False
         self.release_point = None
-        self.start_x = None
         self.start_y = None
         self.peak_y = None
         self.up_frames = 0
-        self.total_dx = 0
 
 
 class KalmanBallTracker:
@@ -285,6 +381,12 @@ class KalmanBallTracker:
         self.lost_for = 0
         self.max_lost = 10
         self.max_jump = 200
+
+    def predicted_center(self) -> tuple[int, int] | None:
+        if not self.initialized:
+            return None
+        state = self.kalman.statePost if self.lost_for == 0 else self.kalman.statePre
+        return int(state[0][0] + state[2][0]), int(state[1][0] + state[3][0])
 
     def update(
         self,
@@ -334,40 +436,31 @@ class KalmanBallTracker:
             else None
         )
 
-    def reset(self) -> None:
-        self.initialized = False
-        self.lost_for = 0
-
-
 PROJECT_DIR = Path(__file__).resolve().parent
 MODEL_WEIGHTS_PATH = PROJECT_DIR / "models" / "hoopAndBallAI.pt"
 HISTORY_LENGTH = 120
 RESULT_DISPLAY_FRAMES = 45
 PLAYBACK_FPS = 60.0  # Target playback rate; set to 0 to disable playback pacing.
+INFERENCE_IMAGE_SIZE = 1280
+BALL_HISTORY_CONFIDENCE = 0.10
+BALL_NEAR_HOOP_HISTORY_CONFIDENCE = 0.05
 THREE_POINT_RADIUS_PX = THREE_POINT_RADIUS_FEET * FEET_TO_PX
 
 LANDMARK_LABELS = (
-    "Paint baseline - left",
-    "Paint baseline - right",
-    "Paint free-throw line - left",
-    "Paint free-throw line - right",
-    "Three-point arc join - left",
-    "Three-point arc join - right",
-    "Three-point line meets baseline - left",
-    "Three-point line meets baseline - right",
+    "Three-point arc join",
+    "Three-point arc join",
+    "Three-point line meets baseline",
+    "Three-point line meets baseline",
     "Top of three-point arc",
 )
 LANDMARK_COLORS = (
-    "#ff3b30",
-    "#00c8ff",
-    "#ffd60a",
-    "#bf5af2",
     "#ff9f0a",
     "#30d158",
     "#64d2ff",
     "#ff375f",
     "#a284ff",
 )
+HOOP_TARGET_COLOR = "#ff00ff"
 
 
 @st.cache_resource
@@ -440,19 +533,11 @@ def _draw_calibration_guides(
     guide = background.copy()
     points_px = [tuple(np.rint(point).astype(int)) for point in points]
 
-    for start, end in (
-        (points_px[0], points_px[1]),
-        (points_px[2], points_px[3]),
-        (points_px[0], points_px[2]),
-        (points_px[1], points_px[3]),
-    ):
-        cv2.line(guide, start, end, (0, 255, 0), 2)
-
-    cv2.line(guide, points_px[6], points_px[4], (0, 255, 0), 2)
-    cv2.line(guide, points_px[5], points_px[7], (0, 255, 0), 2)
-    left_arc_join = np.asarray(points_px[4], dtype=np.float32)
-    right_arc_join = np.asarray(points_px[5], dtype=np.float32)
-    arc_top = np.asarray(points_px[8], dtype=np.float32)
+    cv2.line(guide, points_px[2], points_px[0], (0, 255, 0), 2)
+    cv2.line(guide, points_px[1], points_px[3], (0, 255, 0), 2)
+    left_arc_join = np.asarray(points_px[0], dtype=np.float32)
+    right_arc_join = np.asarray(points_px[1], dtype=np.float32)
+    arc_top = np.asarray(points_px[4], dtype=np.float32)
     arc_control = 2 * arc_top - 0.5 * (left_arc_join + right_arc_join)
     arc_curve = []
     for parameter in np.linspace(0, 1, 41):
@@ -463,40 +548,13 @@ def _draw_calibration_guides(
         )
         arc_curve.append(np.rint(point).astype(np.int32))
     cv2.polylines(guide, [np.asarray(arc_curve)], False, (0, 255, 0), 2)
-
-    top, bottom = np.asarray(points_px[2]), np.asarray(points_px[3])
-    direction = bottom - top
-    length = np.linalg.norm(direction)
-    if length > 0:
-        unit_direction = direction / length
-        extension = max(guide.shape[:2]) * 2
-        far_top = tuple(np.rint(top - unit_direction * extension).astype(int))
-        far_bottom = tuple(np.rint(bottom + unit_direction * extension).astype(int))
-        for start, end in ((tuple(top), far_top), (tuple(bottom), far_bottom)):
-            start_point = np.asarray(start)
-            end_point = np.asarray(end)
-            delta = end_point - start_point
-            distance = int(np.linalg.norm(delta))
-            line_direction = delta / distance
-            for offset in range(0, distance, 24):
-                dash_end = min(offset + 12, distance)
-                dash_start_point = np.rint(start_point + line_direction * offset).astype(int)
-                dash_end_point = np.rint(start_point + line_direction * dash_end).astype(int)
-                cv2.line(
-                    guide,
-                    tuple(dash_start_point),
-                    tuple(dash_end_point),
-                    (0, 220, 120),
-                    3,
-                    cv2.LINE_AA,
-                )
     return guide
 
 
 def _marker_zoom_preview(
     frame: np.ndarray,
     point: tuple[float, float],
-    marker_index: int,
+    marker_color: str,
 ) -> np.ndarray:
     height, width = frame.shape[:2]
     radius = 45
@@ -516,11 +574,11 @@ def _marker_zoom_preview(
         center_y - radius : center_y + radius,
         center_x - radius : center_x + radius,
     ].copy()
-    marker_color = tuple(reversed(bytes.fromhex(LANDMARK_COLORS[marker_index][1:])))
+    marker_bgr = tuple(reversed(bytes.fromhex(marker_color[1:])))
     cv2.line(crop, (radius, 0), (radius, radius * 2 - 1), (255, 255, 255), 1)
     cv2.line(crop, (0, radius), (radius * 2 - 1, radius), (255, 255, 255), 1)
-    cv2.circle(crop, (radius, radius), 8, marker_color, 2, cv2.LINE_AA)
-    cv2.circle(crop, (radius, radius), 2, marker_color, -1, cv2.LINE_AA)
+    cv2.circle(crop, (radius, radius), 8, marker_bgr, 2, cv2.LINE_AA)
+    cv2.circle(crop, (radius, radius), 2, marker_bgr, -1, cv2.LINE_AA)
     return cv2.resize(crop, (360, 360), interpolation=cv2.INTER_LINEAR)
 
 
@@ -540,32 +598,53 @@ def _canvas_marker_center(marker: dict[str, object]) -> tuple[float, float]:
 
 
 @st.fragment
-def _calibration_controls(frame: np.ndarray, source_id: str) -> np.ndarray:
+def _calibration_controls(
+    frame: np.ndarray,
+    source_id: str,
+    basket_side: str,
+) -> tuple[np.ndarray, tuple[int, int]]:
     height, width = frame.shape[:2]
     scale = min(1.0, 1100 / width, 760 / height)
     canvas_width = max(1, round(width * scale))
     canvas_height = max(1, round(height * scale))
-    point_key = f"calibration_points_v2_{source_id}_{width}_{height}"
-    canvas_key = f"court_canvas_numbered_v2_{source_id}_{width}_{height}"
-    drawing_key = f"court_canvas_numbered_initial_drawing_v2_{source_id}_{width}_{height}"
-    zoom_marker_key = f"court_zoom_marker_v2_{source_id}_{width}_{height}"
-    canvas_generation_key = f"court_canvas_generation_v2_{source_id}_{width}_{height}"
-    reset_key = f"reset_court_markers_v2_{source_id}_{width}_{height}"
+    orientation = basket_side.lower()
+    point_key = f"calibration_points_v5_{source_id}_{orientation}_{width}_{height}"
+    canvas_key = f"court_canvas_numbered_v5_{source_id}_{orientation}_{width}_{height}"
+    drawing_key = (
+        f"court_canvas_numbered_initial_drawing_v5_{source_id}_{orientation}_{width}_{height}"
+    )
+    zoom_marker_key = f"court_zoom_marker_v5_{source_id}_{orientation}_{width}_{height}"
+    canvas_generation_key = (
+        f"court_canvas_generation_v5_{source_id}_{orientation}_{width}_{height}"
+    )
+    reset_key = f"reset_court_markers_v5_{source_id}_{orientation}_{width}_{height}"
+    if basket_side == "Left":
+        baseline_x, arc_join_x, arc_top_x = 0.20, 0.34, 0.70
+    else:
+        baseline_x, arc_join_x, arc_top_x = 0.80, 0.66, 0.30
     default_positions = (
-        (width * 0.60, height * 0.35),
-        (width * 0.40, height * 0.35),
-        (width * 0.60, height * 0.65),
-        (width * 0.40, height * 0.65),
-        (width * 0.76, height * 0.52),
-        (width * 0.24, height * 0.52),
-        (width * 0.82, height * 0.35),
-        (width * 0.18, height * 0.35),
-        (width * 0.50, height * 0.78),
+        (width * arc_join_x, height * 0.35),
+        (width * arc_join_x, height * 0.65),
+        (width * baseline_x, height * 0.35),
+        (width * baseline_x, height * 0.65),
+        (width * arc_top_x, height * 0.50),
+    )
+    rotation_direction = 1 if basket_side == "Left" else -1
+    default_positions = tuple(
+        (
+            width * (0.5 - rotation_direction * (y / height - 0.5)),
+            height * (0.5 + rotation_direction * (x / width - 0.5)),
+        )
+        for x, y in default_positions
+    )
+    default_marker_positions = (
+        *default_positions,
+        (width * (0.20 if basket_side == "Left" else 0.80), height * 0.50),
     )
 
     if point_key not in st.session_state:
         st.session_state[point_key] = [
-            (x * scale, y * scale) for x, y in default_positions
+            (x * scale, y * scale) for x, y in default_marker_positions
         ]
     if zoom_marker_key not in st.session_state:
         st.session_state[zoom_marker_key] = 0
@@ -600,7 +679,11 @@ def _calibration_controls(frame: np.ndarray, source_id: str) -> np.ndarray:
                             "radius": radius,
                             "width": radius * 2,
                             "height": radius * 2,
-                            "fill": LANDMARK_COLORS[index],
+                            "fill": (
+                                LANDMARK_COLORS[index]
+                                if index < len(LANDMARK_LABELS)
+                                else HOOP_TARGET_COLOR
+                            ),
                             "stroke": "#ffffff",
                             "strokeWidth": 3,
                             "selectable": False,
@@ -612,7 +695,11 @@ def _calibration_controls(frame: np.ndarray, source_id: str) -> np.ndarray:
                             "originY": "center",
                             "left": 0,
                             "top": 0,
-                            "text": str(index + 1),
+                            "text": (
+                                str(index + 1)
+                                if index < len(LANDMARK_LABELS)
+                                else "H"
+                            ),
                             "fontSize": 16,
                             "fontWeight": "bold",
                             "fontFamily": "Arial",
@@ -637,10 +724,13 @@ def _calibration_controls(frame: np.ndarray, source_id: str) -> np.ndarray:
         )
     background = _draw_calibration_guides(
         background,
-        st.session_state[point_key],
+        st.session_state[point_key][: len(LANDMARK_LABELS)],
     )
 
-    st.caption("Drag each colored marker to its matching court point:")
+    st.caption(
+        "Drag the five numbered markers onto the three-point-line landmarks, "
+        "and place H on the target hoop."
+    )
     legend = "".join(
         (
             '<div style="display:flex;align-items:center;gap:8px;margin:4px 0;">'
@@ -650,13 +740,19 @@ def _calibration_controls(frame: np.ndarray, source_id: str) -> np.ndarray:
             f'<span>{label}</span></div>'
         )
         for index, (label, color) in enumerate(zip(LANDMARK_LABELS, LANDMARK_COLORS))
+    ) + (
+        '<div style="display:flex;align-items:center;gap:8px;margin:4px 0;">'
+        f'<span style="display:inline-flex;align-items:center;justify-content:center;'
+        f'width:22px;height:22px;border-radius:50%;background:{HOOP_TARGET_COLOR};'
+        f'color:#111;font-weight:700;">H</span>'
+        '<span>Target hoop</span></div>'
     )
     st.markdown(legend, unsafe_allow_html=True)
     canvas_column, preview_column = st.columns([2, 1])
     with canvas_column:
         if st.button("Reset markers", key=reset_key):
             st.session_state[point_key] = [
-                (x * scale, y * scale) for x, y in default_positions
+                (x * scale, y * scale) for x, y in default_marker_positions
             ]
             st.session_state[zoom_marker_key] = 0
             st.session_state[canvas_generation_key] += 1
@@ -684,9 +780,9 @@ def _calibration_controls(frame: np.ndarray, source_id: str) -> np.ndarray:
             item for item in objects
             if item.get("type") in ("group", "circle")
         ]
-        if len(markers) != len(LANDMARK_LABELS):
+        if len(markers) != len(LANDMARK_LABELS) + 1:
             st.warning(
-                "Keep all nine markers on the canvas; their original positions "
+                "Keep all six markers on the canvas; their original positions "
                 "are restored if one is removed."
             )
         else:
@@ -706,47 +802,50 @@ def _calibration_controls(frame: np.ndarray, source_id: str) -> np.ndarray:
     current_points = np.asarray(st.session_state[point_key], dtype=np.float32) / scale
     zoom_index = st.session_state[zoom_marker_key]
     with preview_column:
-        st.caption(f"Zoom preview: marker {zoom_index + 1} — {LANDMARK_LABELS[zoom_index]}")
+        zoom_label = (
+            LANDMARK_LABELS[zoom_index]
+            if zoom_index < len(LANDMARK_LABELS)
+            else "Target hoop"
+        )
+        zoom_color = (
+            LANDMARK_COLORS[zoom_index]
+            if zoom_index < len(LANDMARK_COLORS)
+            else HOOP_TARGET_COLOR
+        )
+        st.caption(f"Zoom preview: {zoom_label}")
         zoom_x, zoom_y = current_points[zoom_index]
         zoom_image = _marker_zoom_preview(
             frame,
             (float(zoom_x), float(zoom_y)),
-            zoom_index,
+            zoom_color,
         )
         st.image(
             cv2.cvtColor(zoom_image, cv2.COLOR_BGR2RGB),
-            caption=f"Marker {zoom_index + 1} close-up at ({zoom_x:.0f}, {zoom_y:.0f})",
+            caption=f"{zoom_label} close-up at ({zoom_x:.0f}, {zoom_y:.0f})",
             channels="RGB",
             width=360,
         )
 
-    return (
-        current_points
+    return current_points[: len(LANDMARK_LABELS)], tuple(
+        np.rint(current_points[len(LANDMARK_LABELS)]).astype(int)
     )
 
 
 def _draw_court_markings(frame: np.ndarray, homography: HomographyManager) -> np.ndarray:
-    if homography.H is None:
+    if homography.H is None or homography.court_points is None:
         raise ValueError("Court markings cannot be projected before court calibration.")
 
     court_to_camera = np.linalg.inv(homography.H)
-    paint_court = COURT_PTS[[0, 2, 3, 1]].reshape(1, -1, 2)
-    paint_camera = cv2.perspectiveTransform(paint_court, court_to_camera)[0]
-    cv2.polylines(
-        frame,
-        [np.rint(paint_camera).astype(np.int32)],
-        True,
-        (255, 255, 255),
-        2,
-    )
-
     bx, by = BASKET_PX
-    arc_join_y = abs(float(COURT_PTS[4][1]) - by)
+    arc_join_y = abs(float(homography.court_points[0][1]) - by)
     arc_join_angle = np.arcsin(arc_join_y / THREE_POINT_RADIUS_PX)
     angles = np.linspace(-arc_join_angle, arc_join_angle, 81)
     arc_court = np.column_stack(
         (
-            bx + THREE_POINT_RADIUS_PX * np.cos(angles),
+            bx
+            + homography.inward_direction
+            * THREE_POINT_RADIUS_PX
+            * np.cos(angles),
             by + THREE_POINT_RADIUS_PX * np.sin(angles),
         )
     ).astype(np.float32).reshape(1, -1, 2)
@@ -758,17 +857,18 @@ def _draw_court_markings(frame: np.ndarray, homography: HomographyManager) -> np
         (0, 255, 0),
         2,
     )
-    three_point_corners = COURT_PTS[[6, 4, 5, 7]].reshape(1, -1, 2)
-    corners_camera = cv2.perspectiveTransform(
-        three_point_corners,
-        court_to_camera,
-    )[0]
+    corner_lines = homography.court_points[[2, 0, 1, 3]].reshape(1, -1, 2)
+    corners_camera = cv2.perspectiveTransform(corner_lines, court_to_camera)[0]
     cv2.polylines(
         frame,
-        [
-            np.rint(corners_camera[[0, 1]]).astype(np.int32),
-            np.rint(corners_camera[[2, 3]]).astype(np.int32),
-        ],
+        [np.rint(corners_camera[[0, 1]]).astype(np.int32)],
+        False,
+        (0, 255, 0),
+        2,
+    )
+    cv2.polylines(
+        frame,
+        [np.rint(corners_camera[[2, 3]]).astype(np.int32)],
         False,
         (0, 255, 0),
         2,
@@ -783,18 +883,15 @@ def _is_three_pointer(
     if court_point is None:
         return None
     x, y = court_point
-    if x >= COURT_PTS[4][0]:
+    bx, by = BASKET_PX
+    inward_x = (x - bx) * homography.inward_direction
+    arc_join_x = THREE_POINT_ARC_JOIN_X_FEET * FEET_TO_PX
+    if inward_x >= arc_join_x:
         distance = np.linalg.norm(np.asarray(court_point) - np.asarray(BASKET_PX))
         return bool(distance > THREE_POINT_RADIUS_PX)
 
-    baseline_x = float(COURT_PTS[6][0])
-    arc_join_x = float(COURT_PTS[4][0])
-    baseline_y = abs(float(COURT_PTS[6][1]) - BASKET_PX[1])
-    arc_join_y = abs(float(COURT_PTS[4][1]) - BASKET_PX[1])
-    corner_line_y = float(
-        np.interp(x, (baseline_x, arc_join_x), (baseline_y, arc_join_y))
-    )
-    return bool(abs(y - BASKET_PX[1]) > corner_line_y)
+    corner_line_y = THREE_POINT_CORNER_Y_FEET * FEET_TO_PX
+    return bool(abs(y - by) > corner_line_y)
 
 
 def _draw_status(
@@ -892,9 +989,11 @@ def process_capture(
     model: YOLO,
     source_frame_size: tuple[int, int],
     landmarks: np.ndarray,
+    hoop_target_center: tuple[int, int],
     confidence: float,
     max_detections: int,
     output,
+    basket_side: str,
     loop_video: bool = False,
 ) -> None:
     ball_ids, hoop_ids = _class_ids(model)
@@ -912,11 +1011,11 @@ def process_capture(
     capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
 
     homography = HomographyManager()
-    homography.setup(landmarks, first_frame)
+    homography.setup(landmarks, basket_side)
     if not homography.enabled:
         raise ValueError(
-            "Court calibration failed. Check that all nine points are distinct "
-            "and placed in the displayed order."
+            "Court calibration failed. Check that all five three-point-line "
+            "landmarks are distinct and placed in the displayed order."
         )
 
     ball_history = deque(maxlen=HISTORY_LENGTH)
@@ -961,36 +1060,40 @@ def process_capture(
         if (frame.shape[1], frame.shape[0]) != source_frame_size:
             frame = cv2.resize(frame, source_frame_size, interpolation=cv2.INTER_AREA)
 
-        # The camera is fixed, so keep the clicked landmarks and homography
-        # unchanged to prevent optical-flow drift in the court overlay.
-        # For a moving camera, uncomment the next line to track landmarks:
-        # homography.update(frame)
-        frame = _draw_court_markings(frame, homography)
-
         result = model(
             frame,
             conf=confidence,
             max_det=max_detections,
             classes=sorted(ball_ids | hoop_ids),
             device=device,
+            imgsz=INFERENCE_IMAGE_SIZE,
             verbose=False,
         )[0]
-        ball_center = None
-        hoop_box = None
-        ball_confidence = 0.0
-        hoop_confidence = 0.0
+        ball_candidates = []
+        hoop_candidates = []
 
         for box in result.boxes:
             class_id = int(box.cls[0])
             box_confidence = float(box.conf[0])
             coordinates = box.xyxy[0].tolist()
-            if class_id in ball_ids and box_confidence > ball_confidence:
-                ball_center = box_center(coordinates)
-                ball_confidence = box_confidence
-            elif class_id in hoop_ids and box_confidence > hoop_confidence:
-                hoop_box = box_to_ints(coordinates)
-                hoop_confidence = box_confidence
+            if class_id in ball_ids:
+                ball_candidates.append((box_center(coordinates), box_confidence))
+            elif class_id in hoop_ids:
+                hoop_candidates.append((box_to_ints(coordinates), box_confidence))
 
+        selected_hoop = _select_hoop_detection(
+            hoop_candidates,
+            hoop_target_center,
+        )
+        hoop_box, hoop_confidence = (
+            selected_hoop if selected_hoop is not None else (None, 0.0)
+        )
+
+        ball_center, ball_confidence = _select_ball_detection(
+            ball_candidates,
+            kalman.predicted_center(),
+            kalman.max_jump,
+        )
         if hoop_box is not None and hoop_confidence > 0.5:
             last_hoop_box = hoop_box
             hoop_lost_for = 0
@@ -1007,9 +1110,9 @@ def process_capture(
                 (((x1 + x2) // 2, (y1 + y2) // 2), frame_number, x2 - x1, y2 - y1, hoop_confidence)
             )
         if ball_center is not None and (
-            ball_confidence > 0.3
+            ball_confidence >= BALL_HISTORY_CONFIDENCE
             or (
-                ball_confidence > 0.15
+                ball_confidence >= BALL_NEAR_HOOP_HISTORY_CONFIDENCE
                 and in_hoop_region(ball_center, list(hoop_history))
             )
         ):
@@ -1041,7 +1144,7 @@ def process_capture(
                 three_point_attempts += 1
             else:
                 unclassified_attempts += 1
-            made = is_make(list(ball_history), list(hoop_history))
+            made = score(list(ball_history), list(hoop_history))
             if made:
                 if shot_points in (2, 3):
                     score_total += shot_points
@@ -1062,6 +1165,18 @@ def process_capture(
             down = False
             shot_points = None
 
+        # Draw after inference so synthetic court lines cannot obscure the ball.
+        frame = _draw_court_markings(frame, homography)
+        cv2.circle(frame, hoop_target_center, 10, (255, 0, 255), 2)
+        cv2.putText(
+            frame,
+            "H",
+            (hoop_target_center[0] + 10, hoop_target_center[1] - 10),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.6,
+            (255, 0, 255),
+            2,
+        )
         trail.append(tracked_ball)
         elapsed = time.perf_counter() - start_time
         fps = frame_number / elapsed if elapsed > 0 else 0.0
@@ -1110,12 +1225,24 @@ def main() -> None:
     st.set_page_config(page_title="Masters Basketball Tracker", page_icon="🏀", layout="wide")
     st.title("Basketball Shot & Score Tracker")
     st.caption(
-        "Court geometry and 2PT/3PT classification use the calibrated court mapping; "
+        "Court geometry and 2PT/3PT classification use the calibrated three-point line; "
         "make/miss detection follows the shot path logic from app.py."
     )
 
+    basket_side = st.sidebar.radio(
+        "Which side of the camera image is the target basket on?",
+        ("Left", "Right"),
+        help="Select the basket being tracked. This orients the three-point-line calibration.",
+    )
     source = st.sidebar.radio("Video source", ("Video", "Webcam"))
-    confidence = st.sidebar.slider("Detection confidence", 0.05, 0.95, 0.25, 0.05)
+    confidence = st.sidebar.slider(
+        "Detection confidence",
+        0.01,
+        0.95,
+        0.10,
+        0.01,
+        help="Lower values can recover faint ball detections but may add false positives.",
+    )
     max_detections = st.sidebar.slider("Maximum detections per frame", 1, 20, 5)
     camera_index = 0
     video_path = None
@@ -1151,7 +1278,6 @@ def main() -> None:
         if temporary_path:
             os.unlink(temporary_path)
         return
-
     try:
         first_frame = _read_first_frame(source, video_path, int(camera_index))
         if first_frame is None:
@@ -1160,15 +1286,21 @@ def main() -> None:
 
         st.subheader("1. Calibrate the court")
         st.write(
-            "Drag all nine colored markers onto their matching court landmarks. "
-            "The same camera view must remain fixed while processing."
+            f"Drag the five numbered markers onto the three-point-line landmarks "
+            f"around the basket on the {basket_side.lower()} of the camera image. "
+            "Place the H marker on the target hoop. Ball detection still uses the "
+            "full frame, and the same camera view must remain fixed while processing."
         )
         source_id = (
             f"video_{uploaded_video.name}"
             if source == "Video"
             else f"webcam_{int(camera_index)}"
         )
-        landmarks = _calibration_controls(first_frame, source_id)
+        landmarks, hoop_target_center = _calibration_controls(
+            first_frame,
+            source_id,
+            basket_side,
+        )
         st.caption(
             f"Coordinates use the displayed frame's pixels: "
             f"{first_frame.shape[1]} x {first_frame.shape[0]}."
@@ -1199,9 +1331,11 @@ def main() -> None:
                     model,
                     (first_frame.shape[1], first_frame.shape[0]),
                     landmarks,
+                    hoop_target_center,
                     confidence,
                     max_detections,
                     output,
+                    basket_side,
                     loop_video=source == "Video",
                 )
     except (OSError, RuntimeError, ValueError, cv2.error) as error:

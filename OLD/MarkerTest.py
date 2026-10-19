@@ -4,6 +4,7 @@ import cv2
 
 
 VIDEO_PATH = Path(__file__).resolve().parent / "videos/clarinVideo14.mp4"
+OUTPUT_PATH = Path(__file__).resolve().parent / "MarkerTestOutput.mp4"
 MARKER_COUNT = 7
 MAX_DISPLAY_WIDTH = 1280
 MAX_DISPLAY_HEIGHT = 720
@@ -83,28 +84,57 @@ def main():
 
     if selection["confirmed"]:
         fps = capture.get(cv2.CAP_PROP_FPS)
+        if fps <= 0:
+            fps = 30.0
         delay = max(1, int(1000 / fps)) if fps > 0 else 33
         frame = first_frame
+        output_points = [
+            (int(x / scale), int(y / scale))
+            for x, y in points
+        ]
+        writer = cv2.VideoWriter(
+            str(OUTPUT_PATH),
+            cv2.VideoWriter_fourcc(*"mp4v"),
+            fps,
+            (width, height),
+        )
+        if not writer.isOpened():
+            capture.release()
+            cv2.destroyAllWindows()
+            raise RuntimeError(f"Cannot create output video: {OUTPUT_PATH}")
 
-        while True:
-            display_frame = cv2.resize(frame, display_size)
-            draw_markers(display_frame, points)
-            cv2.imshow(window, display_frame)
+        frames_written = 0
+        try:
+            while True:
+                annotated_frame = draw_markers(frame.copy(), output_points)
+                writer.write(annotated_frame)
+                frames_written += 1
 
-            key = cv2.waitKey(delay) & 0xFF
-            if key in (ord("q"), 27):
-                break
-            if key == ord(" "):
-                while True:
-                    pause_key = cv2.waitKey(0) & 0xFF
-                    if pause_key in (ord(" "), ord("q"), 27):
-                        break
-                if pause_key in (ord("q"), 27):
+                display_frame = cv2.resize(annotated_frame, display_size)
+                cv2.imshow(window, display_frame)
+
+                key = cv2.waitKey(delay) & 0xFF
+                if key in (ord("q"), 27):
+                    print("Stopping early; finalizing the output video.")
                     break
+                if key == ord(" "):
+                    while True:
+                        pause_key = cv2.waitKey(0) & 0xFF
+                        if pause_key in (ord(" "), ord("q"), 27):
+                            break
+                    if pause_key in (ord("q"), 27):
+                        print("Stopping early; finalizing the output video.")
+                        break
 
-            success, frame = capture.read()
-            if not success:
-                break
+                success, frame = capture.read()
+                if not success:
+                    break
+        finally:
+            writer.release()
+            if frames_written:
+                print(f"Saved {frames_written} frames to {OUTPUT_PATH}")
+            else:
+                print(f"No frames were saved to {OUTPUT_PATH}")
 
     capture.release()
     cv2.destroyAllWindows()

@@ -53,7 +53,7 @@ model3 = YOLO("models/hoopAndBallAI.pt") # looks forr hoop and ball
 
 
 # Videos
-video_path = "videos/clarinVideo14.mp4"
+video_path = "videos/StillClarinVideo1.mp4"
 #video_path = "videos/Demo Video.mp4"
 cap = cv2.VideoCapture(video_path)
 
@@ -81,79 +81,81 @@ if boundingBoxChoice == '1':
 else:
     boundingBoxChoice = False
 
+output_path = "SegmentationOutput.mp4"
+frame_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+fps = cap.get(cv2.CAP_PROP_FPS)
+writer = cv2.VideoWriter(
+    output_path,
+    cv2.VideoWriter_fourcc(*"mp4v"),
+    fps,
+    (frame_width, frame_height),
+)
+if not writer.isOpened():
+    cap.release()
+    raise RuntimeError(f"Could not create output video: {output_path}")
 
-cv2.namedWindow("YOLO Segmentation", cv2.WINDOW_NORMAL)
-cv2.resizeWindow("YOLO Segmentation", 1280, 720)
+frames_written = 0
+try:
+    cv2.namedWindow("YOLO Segmentation", cv2.WINDOW_NORMAL)
+    cv2.resizeWindow("YOLO Segmentation", 1280, 720)
 
+    # One output
+    if amountOfAiChoice == '1':
+        print(f"\nIn choice 1")
+        while cap.isOpened():
+            success, frame = cap.read()
 
-# One output
-if amountOfAiChoice == '1':
-    # Just one output
-    print(f"\nIn choice 1")
-    while cap.isOpened():
-        success, frame = cap.read()
+            if success:
+                result = aiChoice(
+                    frame,
+                    device=device,
+                    conf=0.5,
+                    classes=[0, 32] # Filter for person and sports ball classes
+                )
+                annotated_frame = result[0].plot(boxes=boundingBoxChoice)
 
-        if success:
+                writer.write(annotated_frame)
+                frames_written += 1
+                cv2.imshow("YOLO Segmentation", annotated_frame)
 
-            # Run inference on model
-            result = aiChoice(
-                frame,
-                device=device,
-                conf=0.5,
-                classes=[0, 32] # Filter for person and sports ball classes
-            )
-            
-            # Plot results on frame
-            annotated_frame = result[0].plot(boxes=boundingBoxChoice)
-
-            # Display the annotated frame
-            cv2.imshow("YOLO Segmentation", annotated_frame)
-
-            # Press 'q' to exit the loop
-            if cv2.waitKey(1) & 0xFF == ord('q'):
+                if cv2.waitKey(1) & 0xFF == ord('q'):
+                    print("Stopping early; finalizing the output video.")
+                    break
+            else:
                 break
 
-        else:
-            break
+    # Combined output
+    else:
+        print(f"\nIn choice 2")
+        while cap.isOpened():
+            success, frame = cap.read()
 
+            if success:
+                result1 = model1(
+                    frame,
+                    classes=[0, 32], # Filter for person and sports ball classes)
+                    conf=0.5
+                )
+                result2 = model2(frame, conf=0.5)
+                result3 = model3(frame, conf=0.5)
 
-# Combined output
-else:
-    # Combined outout
-    print(f"\nIn choice 2")
-    while cap.isOpened():
-        success, frame = cap.read()
+                output = result3[0].plot(img=result2[0].plot(img=result1[0].plot(img=frame.copy())))
 
-        if success:
-            # Run inference
-            result1 = model1(
-                frame, 
-                classes=[0, 32], # Filter for person and sports ball classes)
-                conf=0.5
-            )  
+                writer.write(output)
+                frames_written += 1
+                cv2.imshow("YOLO Segmentation", output) # annotated_frame
 
-            result2 = model2(
-                frame, 
-                conf=0.5
-            )
-
-            result3 = model3(
-                frame,
-                conf=0.5
-            )
-
-            output = result3[0].plot(img=result2[0].plot(img=result1[0].plot(img=frame.copy())))
-
-            # Display the annotated frame
-            cv2.imshow("YOLO Segmentation", output) # annotated_frame
-
-            # Press 'q' to exit the loop
-            if cv2.waitKey(1) & 0xFF == ord('q'):
+                if cv2.waitKey(1) & 0xFF == ord('q'):
+                    print("Stopping early; finalizing the output video.")
+                    break
+            else:
                 break
-
-        else:
-            break
-
-
-cap.release()
-cv2.destroyAllWindows()
+finally:
+    writer.release()
+    cap.release()
+    cv2.destroyAllWindows()
+    if frames_written:
+        print(f"Saved {frames_written} frames to {output_path}")
+    else:
+        print(f"No frames were saved to {output_path}")
