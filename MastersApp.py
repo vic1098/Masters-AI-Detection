@@ -4,8 +4,6 @@ Streamlit basketball shot and score tracker.
 Run with: streamlit run MastersApp.py
 """
 
-from __future__ import annotations
-
 # TODO:
 # DONE - Remove the send-to-Streamlit, undo, redo and delete controls and add a reset-markers button
 # LEAVE FOR NOW - Consider showing the processing video in the calibration video placeholder
@@ -18,7 +16,7 @@ from __future__ import annotations
 # DONE - might need to revert to no facial bluring as that takes a lot of processing power
 # LEAVE FOR NOW - Need to improve on ball tracking
 # DONE - Might predefine basket area to stop extra detections with many hoops in frame
-
+# DONE - Need to update the MODEL_WEIGHTS_PATH so it looks for the model in the repo rather than in a folder called models
 
 # - Need to find a way other than AI facial blur to stop the AI seeing a bald head as a ball
 # - Create a shot tracker on a 2D court beside the video to show where the shots are being taken from
@@ -26,6 +24,7 @@ from __future__ import annotations
 #       - Maybe save this as an image
 # - Go through the code and see if i think anything is not needed, line 640
 
+from __future__ import annotations
 
 import copy
 import os
@@ -44,11 +43,12 @@ from streamlit.elements.lib.image_utils import image_to_url
 from streamlit_drawable_canvas import st_canvas
 from ultralytics import YOLO
 
-# streamlit-drawable-canvas 0.9.x uses this helper from its former module location.
+# Restore the helper's former import path before the canvas package uses it.
 if not hasattr(streamlit_image, "image_to_url"):
     setattr(streamlit_image, "image_to_url", image_to_url)
 
 
+# Court-plane dimensions and basketball-specific thresholds used by calibration.
 COURT_WIDTH = 1000.0
 COURT_HEIGHT = 940.0
 BASKET_FROM_BASELINE_PX = 105.0
@@ -60,7 +60,10 @@ THREE_POINT_ARC_JOIN_X_FEET = float(
     np.sqrt(THREE_POINT_RADIUS_FEET**2 - THREE_POINT_CORNER_Y_FEET**2)
 )
 THREE_POINT_ARC_JOIN_Y_FEET = THREE_POINT_CORNER_Y_FEET
+
+
 def _court_point(x_feet: float, y_feet: float) -> tuple[int, int]:
+    # Convert court coordinates in feet to pixel coordinates on the court plane.
     return (
         int(BASKET_FROM_BASELINE_PX + x_feet * FEET_TO_PX),
         int(COURT_HEIGHT / 2 + y_feet * FEET_TO_PX),
@@ -71,10 +74,12 @@ BASKET_PX = _court_point(0, 0)
 
 
 def score(ball_pos, hoop_pos):
+    # Estimate whether the ball trajectory crosses the hoop's rim area.
     x = []
     y = []
     rim_height = hoop_pos[-1][0][1] - 0.5 * hoop_pos[-1][3]
 
+    # Use the latest sample above the rim and the following sample to estimate path.
     for i in reversed(range(len(ball_pos))):
         if ball_pos[i][0][1] < rim_height:
             x.append(ball_pos[i][0][0])
@@ -102,11 +107,13 @@ def score(ball_pos, hoop_pos):
 
 
 def detect_down(ball_pos, hoop_pos):
+    # Check whether the latest ball sample has passed below the hoop.
     y = hoop_pos[-1][0][1] + 0.5 * hoop_pos[-1][3]
     return ball_pos[-1][0][1] > y
 
 
 def detect_up(ball_pos, hoop_pos):
+    # Check whether the latest ball sample entered the region above the hoop.
     x1 = hoop_pos[-1][0][0] - 4 * hoop_pos[-1][2]
     x2 = hoop_pos[-1][0][0] + 4 * hoop_pos[-1][2]
     y1 = hoop_pos[-1][0][1] - 2 * hoop_pos[-1][3]
@@ -119,6 +126,7 @@ def detect_up(ball_pos, hoop_pos):
 
 
 def in_hoop_region(center, hoop_pos):
+    # Check whether a point is within the app's wider hoop-centered region.
     if not hoop_pos:
         return False
     x = center[0]
@@ -133,6 +141,7 @@ def in_hoop_region(center, hoop_pos):
 
 
 def _basket_inward_direction(basket_side: str) -> int:
+    # Return the sign that points from the selected basket into the court.
     if basket_side == "Left":
         return 1
     if basket_side == "Right":
@@ -141,6 +150,7 @@ def _basket_inward_direction(basket_side: str) -> int:
 
 
 def _three_point_landmarks(basket_side: str) -> np.ndarray:
+    # Return court-plane coordinates corresponding to the five calibration markers.
     inward_direction = _basket_inward_direction(basket_side)
     baseline_x = -inward_direction * BASKET_FROM_BASELINE_PX / FEET_TO_PX
     return np.float32(
@@ -161,11 +171,13 @@ def _three_point_landmarks(basket_side: str) -> np.ndarray:
 
 
 def box_center(box: list[float]) -> tuple[int, int]:
+    # Find the pixel center of a bounding box in [x1, y1, x2, y2] format.
     x1, y1, x2, y2 = box
     return int((x1 + x2) / 2), int((y1 + y2) / 2)
 
 
 def box_to_ints(box: list[float]) -> list[int]:
+    # Convert floating-point model coordinates to integer pixel coordinates.
     return [int(value) for value in box]
 
 
@@ -173,6 +185,7 @@ def _select_hoop_detection(
     candidates: list[tuple[list[int], float]],
     target_center: tuple[int, int],
 ) -> tuple[list[int], float] | None:
+    # Choose the hoop detection nearest to the user-placed target marker.
     if not candidates:
         return None
     return min(
@@ -191,6 +204,7 @@ def _select_ball_detection(
     predicted_center: tuple[int, int] | None,
     max_distance: float,
 ) -> tuple[tuple[int, int] | None, float]:
+    # Choose a ball by confidence at startup, then by distance from its prediction.
     if not candidates:
         return None, 0.0
     if predicted_center is None:
@@ -213,6 +227,8 @@ def _select_ball_detection(
 
 
 class HomographyManager:
+    # Maintain perspective mapping between image coordinates and court coordinates.
+
     def __init__(self) -> None:
         self.H: np.ndarray | None = None
         self.landmarks: np.ndarray | None = None
@@ -225,6 +241,7 @@ class HomographyManager:
         camera_points: np.ndarray,
         basket_side: str,
     ) -> None:
+        # Fit the camera-to-court mapping from the selected landmarks.
         self.landmarks = camera_points.copy().reshape(-1, 1, 2)
         self.court_points = _three_point_landmarks(basket_side)
         self.inward_direction = _basket_inward_direction(basket_side)
@@ -232,6 +249,7 @@ class HomographyManager:
         self.enabled = self.H is not None
 
     def _recompute_H(self) -> None:
+        # Estimate the perspective transform, using RANSAC to reject outliers.
         if self.landmarks is None or self.court_points is None:
             return
         camera_points = self.landmarks.reshape(-1, 2)
@@ -248,6 +266,7 @@ class HomographyManager:
         self,
         point: tuple[int, int],
     ) -> tuple[int, int] | None:
+        # Project an image point onto the calibrated court plane.
         if self.H is None:
             return None
         point_array = np.float32([[point]])
@@ -256,6 +275,8 @@ class HomographyManager:
 
 
 class ShotReleaseDetector:
+    # Detect a shot from the ball's upward travel followed by its peak.
+
     def __init__(self, cooldown_frames: int = 45) -> None:
         self.prev_x: int | None = None
         self.prev_y: int | None = None
@@ -275,6 +296,7 @@ class ShotReleaseDetector:
         release_point: tuple[int, int] | None,
         hoop_box: list[int] | None,
     ) -> tuple[int, int] | None:
+        # Offset the release point slightly away from the hoop center.
         if hoop_box is None or release_point is None:
             return release_point
         release_x, release_y = release_point
@@ -295,6 +317,7 @@ class ShotReleaseDetector:
         ball_position: tuple[int, int] | None,
         hoop_box: list[int] | None = None,
     ) -> tuple[int, int] | None:
+        # Track the ball arc and return its release point when the arc is valid.
         if self.cooldown > 0:
             self.cooldown -= 1
             return None
@@ -309,6 +332,7 @@ class ShotReleaseDetector:
             self.prev_y = ball_y
             return None
 
+        # Image y increases downward, so upward ball movement produces positive delta.
         delta_y = self.prev_y - ball_y
         if delta_y >= 2:
             if not self.going_up:
@@ -346,10 +370,12 @@ class ShotReleaseDetector:
         return None
 
     def reset(self) -> None:
+        # Clear a pending arc and cooldown after a made basket.
         self._reset_attempt()
         self.cooldown = 0
 
     def _reset_attempt(self) -> None:
+        # Clear arc measurements while leaving the cooldown untouched.
         self.going_up = False
         self.has_peaked = False
         self.release_point = None
@@ -359,7 +385,10 @@ class ShotReleaseDetector:
 
 
 class KalmanBallTracker:
+    # Smooth measured ball positions and predict through short detection gaps.
+
     def __init__(self) -> None:
+        # State is [x, y, velocity_x, velocity_y]; the model measures x and y.
         self.kalman = cv2.KalmanFilter(4, 2)
         self.kalman.transitionMatrix = np.array(
             [
@@ -383,6 +412,7 @@ class KalmanBallTracker:
         self.max_jump = 200
 
     def predicted_center(self) -> tuple[int, int] | None:
+        # Return the expected next position for matching a detection.
         if not self.initialized:
             return None
         state = self.kalman.statePost if self.lost_for == 0 else self.kalman.statePre
@@ -392,6 +422,7 @@ class KalmanBallTracker:
         self,
         detected_center: tuple[int, int] | None,
     ) -> tuple[int, int] | None:
+        # Update from a detection, or predict briefly if the ball is not detected.
         if detected_center is None:
             if not self.initialized:
                 return None
@@ -436,8 +467,9 @@ class KalmanBallTracker:
             else None
         )
 
+# Model location and tuning values used during detection and display.
 PROJECT_DIR = Path(__file__).resolve().parent
-MODEL_WEIGHTS_PATH = PROJECT_DIR / "models" / "hoopAndBallAI.pt"
+MODEL_WEIGHTS_PATH = PROJECT_DIR / "hoopAndBallAI.pt"
 HISTORY_LENGTH = 120
 RESULT_DISPLAY_FRAMES = 45
 PLAYBACK_FPS = 60.0  # Target playback rate; set to 0 to disable playback pacing.
@@ -465,10 +497,12 @@ HOOP_TARGET_COLOR = "#ff00ff"
 
 @st.cache_resource
 def load_model(weights_path: str) -> YOLO:
+    # Load YOLO weights once and reuse the model across Streamlit reruns.
     return YOLO(weights_path)
 
 
 def _pace_playback_frame(frame_started: float) -> None:
+    # Wait out the remainder of a frame interval to limit playback rate.
     if PLAYBACK_FPS <= 0:
         return
     remaining = (1.0 / PLAYBACK_FPS) - (time.perf_counter() - frame_started)
@@ -477,6 +511,7 @@ def _pace_playback_frame(frame_started: float) -> None:
 
 
 def _class_ids(model: YOLO) -> tuple[set[int], set[int]]:
+    # Find class IDs representing the basketball and the hoop/rim.
     names = model.names
     named_classes = names.items() if isinstance(names, dict) else enumerate(names)
     ball_ids = set()
@@ -492,6 +527,7 @@ def _class_ids(model: YOLO) -> tuple[set[int], set[int]]:
 
 @st.cache_data(show_spinner=False)
 def _available_webcams(max_index: int = 9) -> list[int]:
+    # Probe and cache camera indices that successfully return a video frame.
     webcam_indices = []
     for index in range(max_index + 1):
         capture = cv2.VideoCapture(index)
@@ -506,6 +542,7 @@ def _available_webcams(max_index: int = 9) -> list[int]:
 
 
 def _read_first_frame(source: str, video_path: str | None, camera_index: int) -> np.ndarray | None:
+    # Read a preview frame at calibration size and release the capture device.
     capture = cv2.VideoCapture(video_path if source == "Video" else camera_index)
     try:
         if not capture.isOpened():
@@ -530,6 +567,7 @@ def _draw_calibration_guides(
     background: np.ndarray,
     points: list[tuple[float, float]],
 ) -> np.ndarray:
+    # Draw court sidelines and a quadratic approximation of the three-point arc.
     guide = background.copy()
     points_px = [tuple(np.rint(point).astype(int)) for point in points]
 
@@ -556,6 +594,7 @@ def _marker_zoom_preview(
     point: tuple[float, float],
     marker_color: str,
 ) -> np.ndarray:
+    # Enlarge a small image region around a marker for precise placement.
     height, width = frame.shape[:2]
     radius = 45
     center_x = int(np.clip(round(point[0]), 0, width - 1))
@@ -583,6 +622,7 @@ def _marker_zoom_preview(
 
 
 def _canvas_marker_center(marker: dict[str, object]) -> tuple[float, float]:
+    # Convert a canvas marker object to its center in canvas coordinates.
     scale_x = float(marker.get("scaleX", 1.0))
     scale_y = float(marker.get("scaleY", 1.0))
     if marker.get("type") == "circle":
@@ -603,11 +643,13 @@ def _calibration_controls(
     source_id: str,
     basket_side: str,
 ) -> tuple[np.ndarray, tuple[int, int]]:
+    # Render draggable court/hoop markers and return their image coordinates.
     height, width = frame.shape[:2]
     scale = min(1.0, 1100 / width, 760 / height)
     canvas_width = max(1, round(width * scale))
     canvas_height = max(1, round(height * scale))
     orientation = basket_side.lower()
+    # Separate Streamlit keys per source and frame size so each calibration is retained.
     point_key = f"calibration_points_v5_{source_id}_{orientation}_{width}_{height}"
     canvas_key = f"court_canvas_numbered_v5_{source_id}_{orientation}_{width}_{height}"
     drawing_key = (
@@ -618,6 +660,7 @@ def _calibration_controls(
         f"court_canvas_generation_v5_{source_id}_{orientation}_{width}_{height}"
     )
     reset_key = f"reset_court_markers_v5_{source_id}_{orientation}_{width}_{height}"
+    # Seed the draggable markers near plausible landmarks; the user fine-tunes them.
     if basket_side == "Left":
         baseline_x, arc_join_x, arc_top_x = 0.20, 0.34, 0.70
     else:
@@ -653,6 +696,7 @@ def _calibration_controls(
 
     canvas_key = f"{canvas_key}_{st.session_state[canvas_generation_key]}"
     if drawing_key not in st.session_state:
+        # Fabric.js groups let the colored marker and its number move together.
         radius = 12
         st.session_state[drawing_key] = {
             "version": "4.4.0",
@@ -786,6 +830,7 @@ def _calibration_controls(
                 "are restored if one is removed."
             )
         else:
+            # Convert canvas object positions into image points and remember which moved.
             updated_points = [
                 _canvas_marker_center(marker)
                 for marker in markers
@@ -799,6 +844,7 @@ def _calibration_controls(
                 st.session_state[zoom_marker_key] = moved_index
             st.session_state[point_key] = updated_points
 
+    # The canvas can be resized for display; convert its points back to source pixels.
     current_points = np.asarray(st.session_state[point_key], dtype=np.float32) / scale
     zoom_index = st.session_state[zoom_marker_key]
     with preview_column:
@@ -832,9 +878,11 @@ def _calibration_controls(
 
 
 def _draw_court_markings(frame: np.ndarray, homography: HomographyManager) -> np.ndarray:
+    # Project the court's three-point arc and corner lines onto the video frame.
     if homography.H is None or homography.court_points is None:
         raise ValueError("Court markings cannot be projected before court calibration.")
 
+    # The stored transform maps image to court, so invert it to draw court onto image.
     court_to_camera = np.linalg.inv(homography.H)
     bx, by = BASKET_PX
     arc_join_y = abs(float(homography.court_points[0][1]) - by)
@@ -879,6 +927,7 @@ def _draw_court_markings(frame: np.ndarray, homography: HomographyManager) -> np
 def _is_three_pointer(
     homography: HomographyManager, camera_point: tuple[int, int]
 ) -> bool | None:
+    # Classify a release point using its calibrated position versus the 3PT line.
     court_point = homography.transform_point(camera_point)
     if court_point is None:
         return None
@@ -908,6 +957,7 @@ def _draw_status(
     result_color: tuple[int, int, int],
     fps: float,
 ) -> np.ndarray:
+    # Overlay score totals, attempt counts, the latest result, and frame rate.
     height = frame.shape[0]
     cv2.putText(
         frame,
@@ -996,6 +1046,7 @@ def process_capture(
     basket_side: str,
     loop_video: bool = False,
 ) -> None:
+    # Run detection, tracking, shot classification, and live video display.
     ball_ids, hoop_ids = _class_ids(model)
     if not ball_ids or not hoop_ids:
         raise ValueError(
@@ -1010,6 +1061,7 @@ def process_capture(
         first_frame = cv2.resize(first_frame, source_frame_size, interpolation=cv2.INTER_AREA)
     capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
 
+    # Calibration is required to map the release position onto the court.
     homography = HomographyManager()
     homography.setup(landmarks, basket_side)
     if not homography.enabled:
@@ -1018,6 +1070,7 @@ def process_capture(
             "landmarks are distinct and placed in the displayed order."
         )
 
+    # Bounded histories retain recent trajectory points without growing indefinitely.
     ball_history = deque(maxlen=HISTORY_LENGTH)
     hoop_history = deque(maxlen=HISTORY_LENGTH)
     trail = deque(maxlen=30)
@@ -1047,6 +1100,7 @@ def process_capture(
     start_time = time.perf_counter()
     device = 0 if torch.cuda.is_available() else "cpu"
 
+    # Each loop iteration performs inference, updates shot state, then draws the frame.
     while capture.isOpened():
         frame_started = time.perf_counter()
         success, frame = capture.read()
@@ -1060,6 +1114,7 @@ def process_capture(
         if (frame.shape[1], frame.shape[0]) != source_frame_size:
             frame = cv2.resize(frame, source_frame_size, interpolation=cv2.INTER_AREA)
 
+        # Restrict model classes to balls and hoops, but keep inference full-frame.
         result = model(
             frame,
             conf=confidence,
@@ -1081,6 +1136,7 @@ def process_capture(
             elif class_id in hoop_ids:
                 hoop_candidates.append((box_to_ints(coordinates), box_confidence))
 
+        # The H marker disambiguates the target when multiple hoops are visible.
         selected_hoop = _select_hoop_detection(
             hoop_candidates,
             hoop_target_center,
@@ -1094,6 +1150,7 @@ def process_capture(
             kalman.predicted_center(),
             kalman.max_jump,
         )
+        # Reuse the last reliable hoop briefly if the detector misses it this frame.
         if hoop_box is not None and hoop_confidence > 0.5:
             last_hoop_box = hoop_box
             hoop_lost_for = 0
@@ -1103,6 +1160,7 @@ def process_capture(
             if hoop_box is None:
                 last_hoop_box = None
 
+        # Smooth ball detections; keep hoop and ball histories for shot-path checks.
         tracked_ball = kalman.update(ball_center)
         if hoop_box is not None and hoop_confidence > 0.5:
             x1, y1, x2, y2 = hoop_box
@@ -1118,6 +1176,7 @@ def process_capture(
         ):
             ball_history.append((ball_center, frame_number, 0, 0, ball_confidence))
 
+        # Detect release/arc for shot location and 2PT/3PT classification.
         if tracked_ball is not None:
             release_point = release_detector.update(tracked_ball, hoop_box)
             if release_point is not None:
@@ -1135,6 +1194,7 @@ def process_capture(
                 if down:
                     down_frame = ball_history[-1][1]
 
+        # Evaluate a completed up-then-down path periodically, rather than every frame.
         if frame_number % 10 == 0 and up and down and up_frame < down_frame:
             attempts += 1
             last_result_points = shot_points
@@ -1165,7 +1225,7 @@ def process_capture(
             down = False
             shot_points = None
 
-        # Draw after inference so synthetic court lines cannot obscure the ball.
+        # Draw after inference so synthetic court lines cannot obscure detections.
         frame = _draw_court_markings(frame, homography)
         cv2.circle(frame, hoop_target_center, 10, (255, 0, 255), 2)
         cv2.putText(
@@ -1222,6 +1282,7 @@ def process_capture(
 
 
 def main() -> None:
+    # Build the Streamlit controls and connect selected input to processing.
     st.set_page_config(page_title="Masters Basketball Tracker", page_icon="🏀", layout="wide")
     st.title("Basketball Shot & Score Tracker")
     st.caption(
@@ -1249,6 +1310,7 @@ def main() -> None:
     temporary_path = None
     capture = None
 
+    # Videos are temporarily copied to disk because OpenCV reads from a path.
     if source == "Video":
         uploaded_video = st.sidebar.file_uploader(
             "Choose a video", type=("mp4", "mov", "avi", "mkv")
@@ -1273,6 +1335,7 @@ def main() -> None:
             format_func=lambda index: f"Webcam {index + 1}",
         )
 
+    # Check required resources and present the source frame for user calibration.
     if not MODEL_WEIGHTS_PATH.is_file():
         st.error(f"Model weights not found: {MODEL_WEIGHTS_PATH}")
         if temporary_path:
@@ -1318,6 +1381,7 @@ def main() -> None:
         if stop_tracking:
             st.info("Tracking stopped. You can now move or reset the markers.")
 
+        # Start a fresh capture only after calibration and an explicit user action.
         if start_tracking:
             model = load_model(str(MODEL_WEIGHTS_PATH))
             capture = cv2.VideoCapture(video_path if source == "Video" else int(camera_index))
@@ -1341,6 +1405,7 @@ def main() -> None:
     except (OSError, RuntimeError, ValueError, cv2.error) as error:
         st.error(f"Tracking failed: {error}")
     finally:
+        # Release camera/file handles and remove the temporary upload copy.
         if capture is not None:
             capture.release()
         if temporary_path and os.path.exists(temporary_path):
