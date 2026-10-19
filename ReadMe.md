@@ -9,7 +9,7 @@ two- or three-point shots. The main application is a Streamlit app in
 
 - Python 3.12 (the version used for this project)
 - The packages listed in `requirements.txt`
-- The trained model at `models/hoopAndBallAI.pt`
+- The trained model at `hoopAndBallAI.pt`
 - A video file or a webcam
 
 The app uses a CUDA-capable GPU when PyTorch detects one; otherwise it runs on
