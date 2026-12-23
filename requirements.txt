@@ -1,4 +1,4 @@
-# Runtime dependencies used by MastersApp.py and its YOLO models.
+# Runtime dependencies used by the tracker modules and YOLO models.
 numpy==2.5.3
 opencv-python==5.0.0.93
 Pillow==11.3.0
